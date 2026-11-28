@@ -1848,6 +1848,23 @@ class WiFiRemoteAccessPlugin(object):
             return self.files_status()
         return self._ensure_network_access(self._live_info().replace('IP: ', ''))
 
+    def draw_serial_normal_active(self):
+        def paint():
+            if getattr(self.host, '_current_state_id', None) != 'serial_files_normal':
+                return
+            canvas = self.host.getCanvas()
+            tag = '_ra_normal_active'
+            tags = (tag, '_ra_content', '_jr_content')
+            canvas.delete(tag)
+            canvas.create_rectangle(0, 49, 239, 198, fill='white', outline='', tags=tags)
+            for y, line in ((108, 'Normal Mode: ON'), (140, 'Files on phone')):
+                canvas.create_text(120, y, text=self.tr(line), anchor='center',
+                                   font=('Courier New', 14), fill='#555555', tags=tags)
+        paint()
+        canvas = self.host.getCanvas()
+        if hasattr(canvas, 'after_idle'):
+            canvas.after_idle(paint)
+
     def draw_serial_expert_active(self):
         def paint():
             if getattr(self.host, '_current_state_id', None) != 'serial_files_expert_active':
