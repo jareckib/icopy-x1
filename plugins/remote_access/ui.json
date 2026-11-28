@@ -1239,7 +1239,9 @@
           "M1": "set_state:serial_file_manager",
           "OK": "set_state:serial_file_manager"
         }
-      }
+      },
+      "on_enter": "call:draw_serial_normal_active",
+      "on_exit": "call:clear_custom"
     },
     "serial_files_busy": {
       "screen": {
