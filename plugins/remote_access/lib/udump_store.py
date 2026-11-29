@@ -258,7 +258,8 @@ class Store:
                     same_mount = False
                 if not same_mount or (kind == 'file' and st.st_nlink != 1):
                     kind = 'blocked'
-                result.append(dict(name=name, kind=kind, size=st.st_size))
+                result.append(dict(name=name, kind=kind, size=st.st_size,
+                                   mode=format(st.st_mode & 0o777, "03o")))
             return result
 
     @contextmanager
