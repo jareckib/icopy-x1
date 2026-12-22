@@ -1581,6 +1581,7 @@ class ScanActivity(BaseActivity):
         try:
             import scan as _scan_mod
             self._scanner = _scan_mod.Scanner()
+            self._scanner.paxton_diagnostic = True
             self._scanner.call_progress = self.onScanning
             self._scanner.call_resulted = self.onScanFinish
             self._scanner.call_exception = self.onScanFinish
@@ -1639,8 +1640,29 @@ class ScanActivity(BaseActivity):
         print('[SCAN-RESULT] type=%s cache=%r thread=%s' % (
             result.get('type', '?') if isinstance(result, dict) else '?',
             cache_now, _thr.current_thread().name), flush=True)
+        was_scanning = self._is_scanning
         self._is_scanning = False
         self.setidle()
+        family = (result.get('paxton_diagnostic_family')
+                  if was_scanning and isinstance(result, dict)
+                  and not result.get('hasMulti') else None)
+        if family in ('Net2', 'Switch2', 'unrecognized'):
+            self._clearContent()
+            self._state = self.STATE_FOUND if family != 'unrecognized' else self.STATE_WRONG_TYPE
+            self._scan_result = None
+            self._scan_cache = None
+            label = ('Hitag2: Paxton format not recognized' if family == 'unrecognized'
+                     else 'Paxton ' + family)
+            canvas = self.getCanvas()
+            if canvas is not None:
+                canvas.create_text(120, 108, text=label, fill='white',
+                                   font=('Arial', 13, 'bold'), width=220,
+                                   tags=('_jr_content',))
+            self.setLeftButton(resources.get_str('rescan'))
+            self.setRightButton('')
+            if family != 'unrecognized':
+                self.showScanToast(found=True)
+            return
         self._scan_result = result
         self._onScanResult(result)
 
