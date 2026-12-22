@@ -437,26 +437,30 @@ def cleanAndSetRaw(seaObj, hexStr):
 # ===========================================================================
 
 def parse_paxton_diagnostic(response):
-    """Return only the family/status explicitly reported by current PM3 output."""
+    """Report only the native family/status in raw or executor-cleaned text."""
     import re
     if not isinstance(response, str):
         return None
     text = re.sub(r'\x1b\[[0-9;]*m', '', response).replace('\r', '')
-    headers = list(re.finditer(
-        r'(?m)^[ \t]*\[=\][ \t]+-{3,}[ \t]+Paxton[ \t]+-{3,}[ \t]*$', text))
-    if len(headers) > 1 or re.search(r'(?im)Paxton id\.', text):
-        return None  # Existing legacy parser retains priority.
-    explicit_invalid = re.search(
-        r'(?im)^[ \t]*\[-\][ \t]+Hitag 2 read with Paxton password, card number not decoded[ \t]*$', text)
-    matches = re.findall(
-        r'(?m)^[ \t]*\[\+\][ \t]+Paxton (Switch2|Net2)\.+[ \t]+[0-9]+[ \t]+\([^\r\n()]+\)[ \t]*$',
-        text[headers[0].end():] if headers else text)
-    if explicit_invalid:
-        return 'unrecognized' if not matches else None
-    if not headers and not re.search(
-        r'(?im)^[ \t]*\[\+\][ \t]+Chipset\.{3,}[ \t]+Hitag 2[ \t]*$', text):
+    if re.search(r'(?im)^[ \t]*\[!!?\][ \t]|^[ \t]*\[-\][ \t]+(?!Hitag 2 read with Paxton password, card number not decoded)', text):
         return None
-    if re.search(r'(?im)^[ \t]*\[(?:-|!)\][ \t]|\b(?:invalid|failed|timeout|unverified)\b', text):
+    headers = list(re.finditer(
+        r'(?m)^[ \t]*(?:\[=\][ \t]+)?-{3,}[ \t]+Paxton[ \t]+-{3,}[ \t]*$', text))
+    if len(headers) > 1:
+        return None
+    matches = re.findall(
+        r'(?m)^[ \t]*(?:\[\+\][ \t]+)?Paxton (Switch2|Net2)\.+[ \t]+[0-9]+[ \t]+\([^\r\n()]+\)[ \t]*$', text)
+    invalid = re.search(
+        r'(?im)^[ \t]*(?:\[-\][ \t]+)?Hitag 2 read with Paxton password, card number not decoded[ \t]*$', text)
+    if invalid:
+        return 'unrecognized' if not matches else None
+    if re.search(r'(?im)\b(?:invalid|failed|timeout|unverified)\b|No Paxton tag found', text):
+        return None
+    # Executor removes prefixes AND the section header; require independent
+    # native context without extracting or storing any ID.
+    context = headers or re.search(
+        r'(?im)^[ \t]*(?:\[\+\][ \t]+)?(?:Chipset\.{3,}[ \t]+Hitag 2|EM4102 ID\.+[ \t]+[0-9A-F]{10})[ \t]*$', text)
+    if not context:
         return None
     return matches[0] if len(matches) == 1 else None
 

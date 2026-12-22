@@ -771,9 +771,9 @@ def _native_paxton_read_error(content):
     if not isinstance(content, str):
         return None
     clean = re.sub(r'\x1b\[[0-9;]*m', '', content).replace('\r', '')
-    if re.search(r'(?i)Paxton id\.\.\.', clean) and not re.search(r'(?im)^[ \t]*\[\+\][ \t]+Paxton (?:Net2|Switch2)\.|card number not decoded', clean):
+    if re.search(r'(?i)Paxton id\.\.\.', clean) and not re.search(r'(?im)^[ \t]*(?:\[\+\][ \t]+)?Paxton (?:Net2|Switch2)\.|card number not decoded', clean):
         return None
-    if not re.search(r'(?im)^[ \t]*\[\+\][ \t]+Paxton (?:Net2|Switch2)\.|card number not decoded|^[ \t]*\[=\][ \t]+-{3,}[ \t]+Paxton[ \t]+-{3,}', clean):
+    if not re.search(r'(?im)^[ \t]*(?:\[\+\][ \t]+)?Paxton (?:Net2|Switch2)\.|card number not decoded|^[ \t]*(?:\[=\][ \t]+)?-{3,}[ \t]+Paxton[ \t]+-{3,}', clean):
         return None
     parser = getattr(lfsearch, 'parse_paxton_diagnostic', None)
     family = parser(content) if callable(parser) else None
