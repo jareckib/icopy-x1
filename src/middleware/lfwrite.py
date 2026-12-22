@@ -319,7 +319,7 @@ def _paxton_target_write_guard(response, generic=False, require_chipset=False):
     if re.search(r'(?im)^[ \t]*\[(?:-|!)\][ \t]|\b(?:timeout|failed|invalid|unverified)\b|card number not decoded', text):
         return False
     # New native output is not an authorization to take any write path.
-    if re.search(r'(?im)^[ \t]*(?:\[\+\][ \t]+)?Paxton (?:Net2|Switch2)\.|^[ \t]*(?:\[=\][ \t]+)?-{3,}[ \t]+Paxton[ \t]+-{3,}', text):
+    if re.search(r'(?im)^[ \t]*\[\+\][ \t]+Paxton (?:Net2|Switch2)\.|^[ \t]*\[=\][ \t]+-{3,}[ \t]+Paxton[ \t]+-{3,}', text):
         return False
     if generic:
         if require_chipset and not re.search(r'(?im)^[ \t]*\[\+\][ \t]+Chipset\.{3,}[ \t]+Hitag 2[ \t]*$', text):
