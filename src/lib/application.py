@@ -304,22 +304,13 @@ def startApp():
                     root.after(0, _on_check_complete, False)
                     return
 
-                flash_needed = False
-                target = image_ver.get('pm3_firmware_version', '')
-                if target:
-                    if ver_info is None:
-                        flash_needed = True
-                    else:
-                        running_os = ver_info.get('os', '')
-                        if not running_os or target not in running_os:
-                            flash_needed = True
-
+                flash_needed = pm3_flash.update_required(image_ver, ver_info)
                 import re as _re_arm
                 # ARM-SOURCE-SHA256-BOOLEAN-V51
                 # hw version appends the 9-character ARM source SHA to OS.
                 # Compare only real ARM source hashes, never commit hashes.
                 # Preserve Lab401's version/probe decision as the baseline.
-                if not flash_needed:
+                if not flash_needed and 'fpga_update' not in image_ver and image_ver.get('pm3_firmware_version'):
                     _target_arm_sha = image_ver.get('armsrc_sha256_9', '')
                     if isinstance(_target_arm_sha, str) and _re_arm.fullmatch(
                             r'[0-9a-fA-F]{9}', _target_arm_sha):
