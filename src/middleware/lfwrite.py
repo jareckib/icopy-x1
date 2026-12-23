@@ -310,24 +310,6 @@ def write_nedap(raw):
     return True
 
 
-def _paxton_target_write_guard(response, generic=False, require_chipset=False):
-    """Conservatively reject unknown or conflicting native decoder output."""
-    import re
-    if not isinstance(response, str) or not response.strip():
-        return False
-    text = re.sub(r'\x1b\[[0-9;]*m', '', response).replace('\r', '')
-    if re.search(r'(?im)^[ \t]*\[(?:-|!)\][ \t]|\b(?:timeout|failed|invalid|unverified)\b|card number not decoded', text):
-        return False
-    # New native output is not an authorization to take any write path.
-    if re.search(r'(?im)^[ \t]*\[\+\][ \t]+Paxton (?:Net2|Switch2)\.|^[ \t]*\[=\][ \t]+-{3,}[ \t]+Paxton[ \t]+-{3,}', text):
-        return False
-    if generic:
-        if require_chipset and not re.search(r'(?im)^[ \t]*\[\+\][ \t]+Chipset\.{3,}[ \t]+Hitag 2[ \t]*$', text):
-            return False
-        return not bool(re.search(r'(?i)\bPaxton\b', text))
-    return bool(re.search(r'(?im)^[ \t]*\[\+\][ \t]+Valid Paxton ID found![ \t]*$', text))
-
-
 def write_paxton_blocks(raw):
     """Write a Paxton payload to a Paxton (pax->pax) or a plain HT2 (pax->HT2).
 
@@ -360,7 +342,7 @@ def write_paxton_blocks(raw):
 
     # Detect the target
     ret = executor.startPM3Task('lf search', 30000)
-    if ret == -1 or not _paxton_target_write_guard(executor.getPrintContent()):
+    if ret == -1:
         return -9
 
     if executor.hasKeyword('Valid Paxton ID found!'):
@@ -423,7 +405,7 @@ def write_hitag2_blocks(raw):
     # Paxton key/config). "Paxton id..." is the same marker REGEX_PAXTON_HEX
     # keys off; a plain Hitag2 does not emit it, so there is no false rejection.
     ret = executor.startPM3Task('lf search', 30000)
-    if ret == -1 or not _paxton_target_write_guard(executor.getPrintContent(), generic=True, require_chipset=True):
+    if ret == -1 or executor.hasKeyword('Paxton id...'):
         return -9
 
     # Pre-flight 2: authenticated default-key read must return data — the
@@ -432,9 +414,7 @@ def write_hitag2_blocks(raw):
     # (wrong chip, non-default password, nothing on antenna, or a Paxton whose
     # BDF5E846 key fails here) returns nothing and is rejected.
     ret = executor.startPM3Task('lf hitag read --ht2 -k 4D494B52', 30000)
-    if ret == -1 or executor.isEmptyContent() or not _paxton_target_write_guard(
-        executor.getPrintContent(), generic=True
-    ):
+    if ret == -1 or executor.isEmptyContent():
         return -9
 
     import time as _time

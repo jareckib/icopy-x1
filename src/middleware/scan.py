@@ -354,7 +354,7 @@ def scan_hfsea():
     except Exception:
         return createExecTimeout(2)
 
-def scan_lfsea(paxton_diagnostic=False):
+def scan_lfsea():
     """Run LF search using 'lf sea'.
 
     Returns a result dict with progress=1.
@@ -366,19 +366,11 @@ def scan_lfsea(paxton_diagnostic=False):
     """
     try:
         import executor
-        previous = executor.getPrintContent() if paxton_diagnostic else None
         ret = executor.startPM3Task('lf sea', LF_SEARCH_TIMEOUT_MS)
         if ret == -1:
             return createExecTimeout(1)
         import lfsearch
-        response = executor.getPrintContent() if paxton_diagnostic else None
-        info = lfsearch.parser(paxton_diagnostic=True, response=response) if (
-            paxton_diagnostic and response != previous
-        ) else lfsearch.parser()
-        if paxton_diagnostic and info.get('paxton_diagnostic_family'):
-            result = createTagNoFound(1)
-            result['paxton_diagnostic_family'] = info['paxton_diagnostic_family']
-            return result
+        info = lfsearch.parser()
         if info.get('found'):
             # isT55XX means "no known tag but signal present" — not a real tag match
             # Let pipeline continue to scan_t55xx() which handles actual T55XX detection
@@ -391,7 +383,7 @@ def scan_lfsea(paxton_diagnostic=False):
     except Exception:
         return createExecTimeout(1)
 
-def scan_hitag_paxton(paxton_diagnostic=False):
+def scan_hitag_paxton():
     """Probe a Hitag2 tag with the Paxton key to check for a Paxton payload.
 
     Called after scan_lfsea() returns type 38 (Hitag2). lf sea on first
@@ -413,17 +405,9 @@ def scan_hitag_paxton(paxton_diagnostic=False):
         import executor
         import lfsearch
         import tagtypes
-        previous = executor.getPrintContent() if paxton_diagnostic else None
         ret = executor.startPM3Task('lf hitag read --ht2 -k BDF5E846', 30000)
         if ret == -1:
             return createTagNoFound(1)
-        if paxton_diagnostic:
-            response = executor.getPrintContent()
-            family = lfsearch.parse_paxton_diagnostic(response) if response != previous else None
-            if family:
-                result = createTagNoFound(1)
-                result['paxton_diagnostic_family'] = family
-                return result
         if executor.hasKeyword('Paxton id...'):
             paxton_hex = executor.getContentFromRegexG(lfsearch.REGEX_PAXTON_HEX, 1)
             uid_raw = executor.getContentFromRegexG(r'UID\.{3,}\s+([0-9A-Fa-f]+)', 1)
@@ -860,11 +844,8 @@ class Scanner:
                 # Step 2: LF search — real device traces show LF before HF
                 # (trace_lf_scan_flow_20260331.txt: 14a → lf sea → hf sea)
                 self._call_progress_method(33)
-                diagnostic = getattr(self, 'paxton_diagnostic', False) is True
-                r = scan_lfsea(paxton_diagnostic=True) if diagnostic else scan_lfsea()
-                if r.get('paxton_diagnostic_family'):
-                    result = r
-                elif r.get('found'):
+                r = scan_lfsea()
+                if r.get('found'):
                     # Paxton upgrade: if lf sea returned Hitag2 (type 38) OR
                     # Paxton Net2 (type 48), probe with the authenticated block
                     # read to resolve Net2 vs Switch2.
@@ -872,12 +853,8 @@ class Scanner:
                     # for all Paxton variants and lfsearch.parser() returns 48
                     # directly — the type 38 gate is never reached in that case.
                     if r.get('type') in (38, 48):  # HITAG2_ID or PAXTON_NET2_ID
-                        p = scan_hitag_paxton(paxton_diagnostic=True) if diagnostic else scan_hitag_paxton()
+                        p = scan_hitag_paxton()
                         if p.get('found'):
-                            r = p
-                        elif p.get('paxton_diagnostic_family') and not (
-                            r.get('type') == 48 and p.get('paxton_diagnostic_family') == 'Net2'
-                        ):
                             r = p
                     result = r
                 elif not self._is_can_next(r):

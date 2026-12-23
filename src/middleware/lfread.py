@@ -766,22 +766,6 @@ def readNexWatch(listener=None, infos=None, save=True):
     return readCardIdAndRaw('lf nexwatch reader', typ=45, save=save)
 
 
-def _native_paxton_read_error(content):
-    """New-format diagnostics are not credential payloads."""
-    if not isinstance(content, str):
-        return None
-    clean = re.sub(r'\x1b\[[0-9;]*m', '', content).replace('\r', '')
-    if re.search(r'(?i)Paxton id\.\.\.', clean) and not re.search(r'(?im)^[ \t]*\[\+\][ \t]+Paxton (?:Net2|Switch2)\.|card number not decoded', clean):
-        return None
-    if not re.search(r'(?im)^[ \t]*\[\+\][ \t]+Paxton (?:Net2|Switch2)\.|card number not decoded|^[ \t]*\[=\][ \t]+-{3,}[ \t]+Paxton[ \t]+-{3,}', clean):
-        return None
-    parser = getattr(lfsearch, 'parse_paxton_diagnostic', None)
-    family = parser(content) if callable(parser) else None
-    result = createRetObj(None, None, -1)
-    result['paxton_diagnostic_family'] = family or 'unrecognized'
-    return result
-
-
 def readPaxton(listener=None, infos=None, save=True):
     """Read a Paxton Net2 (Hitag2) tag and save two dump files.
 
@@ -814,12 +798,7 @@ def readPaxton(listener=None, infos=None, save=True):
     """
     # Pre-flight 1: confirm Paxton ID present via lf search
     ret = executor.startPM3Task('lf search', 30000)
-    if ret == -1:
-        return createRetObj(None, None, -1)
-    diagnostic = _native_paxton_read_error(executor.getPrintContent())
-    if diagnostic:
-        return diagnostic
-    if not executor.hasKeyword('Valid Paxton ID found!'):
+    if ret == -1 or not executor.hasKeyword('Valid Paxton ID found!'):
         return createRetObj(None, None, -1)
 
     # Pre-flight 2: authenticated block read
@@ -829,9 +808,6 @@ def readPaxton(listener=None, infos=None, save=True):
     content = executor.getPrintContent()
     if not content or executor.isEmptyContent():
         return createRetObj(None, None, -1)
-    diagnostic = _native_paxton_read_error(content)
-    if diagnostic:
-        return diagnostic
 
     # Extract pages 1-7 and concatenate into a 56-char hex write payload.
     # Pages 1-7 (not just 4-7) so a pax->HT2 clone carries the whole tag —
@@ -937,9 +913,6 @@ def readHitag2(listener=None, infos=None, save=True):
     content = executor.getPrintContent()
     if not content or executor.isEmptyContent():
         return createRetObj(None, None, -1)
-    diagnostic = _native_paxton_read_error(content)
-    if diagnostic:
-        return diagnostic
 
     # Extract pages 1-7 (in page order) and concatenate into a 56-char payload.
     # Reuses the same block-table regex that readPaxton() uses for blocks 4-7.

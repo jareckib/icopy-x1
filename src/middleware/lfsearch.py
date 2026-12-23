@@ -436,32 +436,7 @@ def cleanAndSetRaw(seaObj, hexStr):
 # Main parser -- spec section 3.8
 # ===========================================================================
 
-def parse_paxton_diagnostic(response):
-    """Return only the family/status explicitly reported by current PM3 output."""
-    import re
-    if not isinstance(response, str):
-        return None
-    text = re.sub(r'\x1b\[[0-9;]*m', '', response).replace('\r', '')
-    headers = list(re.finditer(
-        r'(?m)^[ \t]*\[=\][ \t]+-{3,}[ \t]+Paxton[ \t]+-{3,}[ \t]*$', text))
-    if len(headers) > 1 or re.search(r'(?im)Paxton id\.', text):
-        return None  # Existing legacy parser retains priority.
-    explicit_invalid = re.search(
-        r'(?im)^[ \t]*\[-\][ \t]+Hitag 2 read with Paxton password, card number not decoded[ \t]*$', text)
-    matches = re.findall(
-        r'(?m)^[ \t]*\[\+\][ \t]+Paxton (Switch2|Net2)\.+[ \t]+[0-9]+[ \t]+\([^\r\n()]+\)[ \t]*$',
-        text[headers[0].end():] if headers else text)
-    if explicit_invalid:
-        return 'unrecognized' if not matches else None
-    if not headers and not re.search(
-        r'(?im)^[ \t]*\[\+\][ \t]+Chipset\.{3,}[ \t]+Hitag 2[ \t]*$', text):
-        return None
-    if re.search(r'(?im)^[ \t]*\[(?:-|!)\][ \t]|\b(?:invalid|failed|timeout|unverified)\b', text):
-        return None
-    return matches[0] if len(matches) == 1 else None
-
-
-def parser(paxton_diagnostic=False, response=None):
+def parser():
     """Parse lf search output from executor cache.
 
     Detection priority order (spec section 3.8):
@@ -744,11 +719,6 @@ def parser(paxton_diagnostic=False, response=None):
     # Captures the hex Paxton ID from "Paxton id... D | 0xH", left-pads to
     # 10 hex chars (5 bytes) e.g. 3c3f9b6 -> 0003c3f9b6.
     # Also captures the Hitag2 UID for secondary display.
-    if paxton_diagnostic:
-        family = parse_paxton_diagnostic(response)
-        if family:
-            # Report only a diagnostic. Do not construct a credential result.
-            return {'found': False, 'paxton_diagnostic_family': family}
     if executor.hasKeyword('Valid Paxton ID found!'):
         seaObj = {}
         paxton_hex = executor.getContentFromRegexG(REGEX_PAXTON_HEX, 1)
