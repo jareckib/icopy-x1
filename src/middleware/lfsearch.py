@@ -134,11 +134,20 @@ REGEX_PROX_ID_XSF = r'(XSF\(.*?\).*?:[xX0-9a-fA-F]+)'
 # `Hex|HEX|hex` alternates never emitted by iceman.  Matrix L988.
 REGEX_RAW = r'(?:Raw|raw)\s*:\s*([xX0-9a-fA-F ]+)'
 
-# Iceman cmdlfhitag.c:277 print_hitag2_paxton() emits (via lf sea Paxton probe):
-#   "Paxton id... <decimal> | 0x<hex>  ( <formfactor> )"
-# Capture the hex form (group 1) — used for cloning/downgrade work.
-# Decimal is omitted; the hex payload is what write operations consume.
-REGEX_PAXTON_HEX = r'Paxton id\.\.\.\s+\d+\s+\|\s+0x([0-9A-Fa-f]+)'
+# Current Iceman emits "EM4102 ID...... <hex>" after its Net2/Switch2
+# identification.
+REGEX_PAXTON_HEX = r'EM4102 ID\.{3,}\s+([0-9A-Fa-f]+)'
+
+
+def paxton_type_from_content(content):
+    """Return the Paxton Net2/Switch2 tag type for recognized Iceman output."""
+    if not content:
+        return None
+    if re.search(r'\bPaxton\s+Switch2\.{1,}', content, re.IGNORECASE):
+        return tagtypes.PAXTON_SWITCH2_ID
+    if re.search(r'\bPaxton\s+Net2\.{1,}', content, re.IGNORECASE):
+        return tagtypes.PAXTON_NET2_ID
+    return None
 
 # Iceman lf hitag read block table row (cmdlfhitag.c print_hitag2_configuration):
 #   "[=]  4/0x04 | B4 C2 7A C0 | ..z.  | RW  | User"
@@ -711,15 +720,10 @@ def parser():
         seaObj['found'] = True
         return seaObj
 
-    # Check 21b: Paxton Net2
-    # lf sea on firmware with Paxton support probes Hitag2 with the default
-    # Paxton key (0xBDF5E846) and emits "Valid Paxton ID found!" followed by
-    # "Chipset... Hitag 2". Must be checked before Check 22 so the Paxton
-    # card is not swallowed by the generic Hitag 2 path.
-    # Captures the hex Paxton ID from "Paxton id... D | 0xH", left-pads to
-    # 10 hex chars (5 bytes) e.g. 3c3f9b6 -> 0003c3f9b6.
-    # Also captures the Hitag2 UID for secondary display.
-    if executor.hasKeyword('Valid Paxton ID found!'):
+    # Check 21b: Paxton Net2/Switch2. Iceman prints the family name and
+    # EM4102 ID. Keep this before generic Hitag2 detection.
+    paxton_type = paxton_type_from_content(executor.getPrintContent())
+    if paxton_type is not None:
         seaObj = {}
         paxton_hex = executor.getContentFromRegexG(REGEX_PAXTON_HEX, 1)
         padded = paxton_hex.strip().zfill(10) if paxton_hex else ''
@@ -732,7 +736,7 @@ def parser():
         seaObj['raw'] = ''
         uid = executor.getContentFromRegexG(r'UID\.{3,}\s+([0-9A-Fa-f]+)', 1)
         seaObj['uid'] = uid.strip() if uid else ''
-        seaObj['type'] = tagtypes.PAXTON_NET2_ID
+        seaObj['type'] = paxton_type
         seaObj['found'] = True
         return seaObj
 
@@ -742,10 +746,11 @@ def parser():
     # in iceman. Confirmed from terminal output: UID....... <8hex> (7 dots) +
     # TYPE...... PCF 7936 + Chipset... Hitag 2. REGEX_CARD_ID does not match
     # the dotted UID label so a dedicated regex captures the UID.
-    # Gated on absence of "Valid Paxton ID found!" because Paxton output
+    # Gated on absence of a Paxton family marker because Paxton output
     # includes "Chipset... Hitag 2" — Check 21b handles that case first,
     # but the gate here prevents false Hitag2 matches if check order ever shifts.
-    if executor.hasKeyword('Chipset... Hitag 2') and not executor.hasKeyword('Valid Paxton ID found!'):
+    if (executor.hasKeyword('Chipset... Hitag 2')
+            and paxton_type_from_content(executor.getPrintContent()) is None):
         seaObj = {}
         uid = executor.getContentFromRegexG(r'UID\.{3,}\s+([0-9A-Fa-f]+)', 1)
         seaObj['data'] = uid.strip() if uid else ''

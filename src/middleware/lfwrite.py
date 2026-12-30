@@ -316,12 +316,12 @@ def write_paxton_blocks(raw):
     Accepts a 56-char pages 1-7 payload (current readPaxton) or a legacy
     32-char blocks 4-7 payload (old Paxton dumps).
 
-    Target detection (single lf search):
-      'Valid Paxton ID found!'  -> target is a Paxton  -> pax->pax:
+    Target detection:
+      Paxton response         -> target is a Paxton -> pax->pax:
           write blocks 4,5,6,7 with the Paxton key BDF5E846. Pages 1-3 are
           left untouched (the target already carries the Paxton password/
           config). Works with both 56-char and legacy 32-char payloads.
-      no Paxton keyword         -> target is a plain HT2 -> pax->HT2:
+      no Paxton response      -> target may be a plain HT2 -> pax->HT2:
           delegate to write_hitag2_blocks(): it re-checks (rejects a Paxton,
           requires the HT2 default-key auth) and writes pages 1-7 with page 1
           LAST. Page 1 of the payload is the source Paxton's RWD password
@@ -345,7 +345,16 @@ def write_paxton_blocks(raw):
     if ret == -1:
         return -9
 
-    if executor.hasKeyword('Valid Paxton ID found!'):
+    import lfsearch
+    is_paxton = lfsearch.paxton_type_from_content(executor.getPrintContent()) is not None
+    if not is_paxton:
+        # Current Iceman may only identify the Paxton family after
+        # authenticating with its key.
+        ret = executor.startPM3Task('lf hitag read --ht2 -k BDF5E846', 30000)
+        is_paxton = (ret != -1
+                     and lfsearch.paxton_type_from_content(executor.getPrintContent()) is not None)
+
+    if is_paxton:
         # pax->pax: write blocks 4-7 with the Paxton key
         import time as _time
         for i, blk in enumerate(range(4, 8)):
@@ -369,10 +378,7 @@ def write_hitag2_blocks(raw):
 
     Two pre-flight checks, mirroring readHitag2()'s gate:
 
-      Pre-flight 1: lf search — must NOT report a Paxton (rejects on
-                    "Paxton id...", the same marker REGEX_PAXTON_HEX keys
-                    off), so a Paxton fob never receives a generic-Hitag2
-                    payload.
+      Pre-flight 1: lf search — reject if the output identifies a Paxton.
       Pre-flight 2: lf hitag read --ht2 -k 4D494B52 — the authenticated
                     default-key read must return data. This is the positive
                     confirmation that a Hitag2 is present and answers the
@@ -402,10 +408,10 @@ def write_hitag2_blocks(raw):
 
     # Pre-flight 1: lf search — reject if a Paxton is detected. A Paxton fob
     # must never receive a generic-Hitag2 payload (it would overwrite its
-    # Paxton key/config). "Paxton id..." is the same marker REGEX_PAXTON_HEX
-    # keys off; a plain Hitag2 does not emit it, so there is no false rejection.
+    # Paxton key/config).
     ret = executor.startPM3Task('lf search', 30000)
-    if ret == -1 or executor.hasKeyword('Paxton id...'):
+    import lfsearch
+    if ret == -1 or lfsearch.paxton_type_from_content(executor.getPrintContent()) is not None:
         return -9
 
     # Pre-flight 2: authenticated default-key read must return data — the
@@ -414,7 +420,8 @@ def write_hitag2_blocks(raw):
     # (wrong chip, non-default password, nothing on antenna, or a Paxton whose
     # BDF5E846 key fails here) returns nothing and is rejected.
     ret = executor.startPM3Task('lf hitag read --ht2 -k 4D494B52', 30000)
-    if ret == -1 or executor.isEmptyContent():
+    if (ret == -1 or executor.isEmptyContent()
+            or lfsearch.paxton_type_from_content(executor.getPrintContent()) is not None):
         return -9
 
     import time as _time

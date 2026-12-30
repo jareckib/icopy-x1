@@ -773,17 +773,17 @@ def readPaxton(listener=None, infos=None, save=True):
     the first lf search consistently shows only Hitag2, and Paxton is
     confirmed on the subsequent authenticated read:
 
-      Pre-flight 1: lf search — must emit 'Valid Paxton ID found!' to
-                    confirm this is actually a Paxton card before proceeding.
+      Pre-flight 1: lf search — ensure a tag is present.
       Pre-flight 2: lf hitag read --ht2 -k BDF5E846 — authenticated block
-                    read that extracts the block table and Paxton hex ID.
+                    read that identifies the Paxton family and extracts the
+                    block table and EM4102 ID.
 
     Extracts pages 1-7 (56-char hex write payload). Blocks 4-7 are the Paxton
     user data; pages 1-3 additionally carry the RWD password (page 1 =
     BDF5E846), reserved (page 2) and config/tag-password (page 3), so a
     pax->HT2 clone can reconstruct a working Paxton on a blank HT2.
-    Extracts the Paxton hex ID from "Paxton id... D | 0xH", padded to
-    10 hex chars (5 bytes, e.g. 0003c3f9b6).
+    Extracts the Paxton/EM4102 hex ID from "EM4102 ID......", padded to
+    10 hex chars (5 bytes).
 
     data = padded Paxton ID (display only).
     raw  = 56-char pages 1-7 payload (write payload — passed to
@@ -796,9 +796,10 @@ def readPaxton(listener=None, infos=None, save=True):
       2. EM410x dump (/mnt/upan/dump/em410x/) — padded Paxton ID for direct
          EM clone (downgrade attack path).
     """
-    # Pre-flight 1: confirm Paxton ID present via lf search
+    # Pre-flight 1: make sure a tag is present. New Iceman builds identify
+    # Paxton only in the authenticated Hitag2 read output, not lf search.
     ret = executor.startPM3Task('lf search', 30000)
-    if ret == -1 or not executor.hasKeyword('Valid Paxton ID found!'):
+    if ret == -1:
         return createRetObj(None, None, -1)
 
     # Pre-flight 2: authenticated block read
@@ -807,6 +808,9 @@ def readPaxton(listener=None, infos=None, save=True):
         return createRetObj(None, None, -1)
     content = executor.getPrintContent()
     if not content or executor.isEmptyContent():
+        return createRetObj(None, None, -1)
+    paxton_type = lfsearch.paxton_type_from_content(content)
+    if paxton_type is None:
         return createRetObj(None, None, -1)
 
     # Extract pages 1-7 and concatenate into a 56-char hex write payload.
@@ -833,20 +837,7 @@ def readPaxton(listener=None, infos=None, save=True):
     paxton_hex = executor.getContentFromRegexG(lfsearch.REGEX_PAXTON_HEX, 1)
     paxton_id = paxton_hex.strip().zfill(10) if paxton_hex else ''
 
-    # Determine product family from block data:
-    #   Net2:    block 5, nibble 4 (payload[11]) == 'F'
-    #   Switch2: block 5, nibble 4 != 'F'  AND
-    #            block 7, nibble 4 (payload[27]) is even AND
-    #            block 7, nibble 5 (payload[28]) == '1'
-    #            Valid nib4/nib5 pairs: 01, 21, 41, 61, 81
-    is_net2 = blocks47[11].upper() == 'F'
-
-    if not is_net2:
-        nib4 = blocks47[27].upper()
-        nib5 = blocks47[28].upper()
-        is_switch2 = (nib5 == '1' and int(nib4, 16) % 2 == 0)
-        if not is_switch2:
-            return createRetObj(None, None, -1)
+    if paxton_type == 49:
         # Switch 2: save Paxton dump only — no EM410x secondary dump
         if save:
             hitag2_uid = executor.getContentFromRegexG(r'UID\.{3,}\s+([0-9A-Fa-f]+)', 1)
