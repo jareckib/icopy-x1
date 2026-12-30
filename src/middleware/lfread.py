@@ -816,10 +816,8 @@ def readPaxton(listener=None, infos=None, save=True):
     # Extract pages 1-7 and concatenate into a 56-char hex write payload.
     # Pages 1-7 (not just 4-7) so a pax->HT2 clone carries the whole tag —
     # crucially page 1 = the Paxton RWD password (BDF5E846), which is what
-    # makes a cloned blank HT2 answer a Paxton reader. blocks47 below is the
-    # blocks 4-7 slice; family detection, Paxton-ID display and the filename
-    # identity all operate on it, byte-for-byte identical to the pre-1-7 code
-    # (blocks47[i] == the old 32-char payload[i]).
+    # makes a cloned blank HT2 answer a Paxton reader. blocks47 below is only
+    # the blocks 4-7 slice for family detection, Paxton-ID display and naming.
     payload = ''
     for blk in range(1, 8):
         pattern = lfsearch.REGEX_HITAG2_BLOCK.format(b=blk)

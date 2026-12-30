@@ -53,13 +53,16 @@ except ImportError:
 # ---------------------------------------------------------------------------
 # Callback helpers (match the .so exactly)
 # ---------------------------------------------------------------------------
-def callReadFailed(listener, ret):
+def callReadFailed(listener, ret, error=None):
     """Notify listener of a write/verify failure.
 
     Calls ``listener({'success': False, 'return': ret})``.
     """
     if listener:
-        listener({'success': False, 'return': ret})
+        result = {'success': False, 'return': ret}
+        if error:
+            result['error'] = error
+        listener(result)
 
 
 def callReadSuccess(listener):
@@ -116,7 +119,7 @@ _MF_ULTRALIGHT_TYPES = {2, 3, 4, 5, 6, 7}
 # LF types (125 kHz)
 # Types 48 (Paxton Net2) and 49 (Paxton Switch2) are included here: write
 # dispatches through lfwrite.write() via HITAG_WRITE_MAP → write_paxton_blocks(),
-# with raw_par sourced from _RAW_CLONE_PAR_TYPES (32-char block 4-7 payload
+# with raw_par sourced from _RAW_CLONE_PAR_TYPES (56-char pages 1-7 payload
 # from readPaxton()).
 # Type 38 (Hitag2) dispatches the same way via HITAG_WRITE_MAP →
 # write_hitag2_blocks(), with raw_par = 56-char pages 1-7 payload from
@@ -190,13 +193,11 @@ def write(listener, infos, bundle, run_on_subthread=True):
                         data = data_field
                     raw = raw or infos.get('raw', '')
 
-                # Paxton / Hitag2: scan cache raw is intentionally '' (block
-                # payload not available from lf sea). Fall back to bundle which
-                # carries the block payload from readPaxton() (32-char, Net2 48 /
-                # Switch2 49) or readHitag2() (56-char pages 1-7, type 38) —
-                # same raw field, same bundle shape.
-                if not raw and typ in (38, 48, 49) and isinstance(bundle, dict):
-                    raw = bundle.get('raw', '')
+                # The read bundle is authoritative for Hitag2/Paxton writes:
+                # scan-cache raw may be empty on live reads or stale if another
+                # scan occurred before WriteActivity started.
+                if typ in (38, 48, 49) and isinstance(bundle, dict):
+                    raw = bundle.get('raw', '') or raw
 
                 # PAR_CLONE_MAP types: cache `data` shape varies per tag,
                 # so dispatch must pick the field the writer can actually
@@ -220,8 +221,7 @@ def write(listener, infos, bundle, run_on_subthread=True):
                 # HID, Indala, FDX-B, NEDAP, Paxton Net2, Paxton Switch2, Hitag2.
                 # Paxton: data=10-char Paxton ID (display only), raw=56-char
                 # pages 1-7 payload (write payload for write_paxton_blocks();
-                # pax->pax uses blocks 4-7, pax->HT2 uses pages 1-7). Legacy
-                # dumps may carry a 32-char blocks 4-7 payload (pax->pax only).
+                # pax->pax uses blocks 4-7, pax->HT2 uses pages 1-7).
                 # Hitag2 (38): data=UID (display only), raw=56-char pages 1-7
                 # payload (write payload for write_hitag2_blocks()).
                 _RAW_CLONE_PAR_TYPES = {9, 10, 28, 32, 38, 48, 49}  # HID Prox, Indala, FDX-B, NEDAP, Hitag2, Paxton
@@ -232,7 +232,11 @@ def write(listener, infos, bundle, run_on_subthread=True):
                 else:
                     raw_par = raw if raw else data
                 ret = lfwrite.write(listener, typ, infos, raw_par)
-                call_on_finish(ret if isinstance(ret, int) else -1, listener)
+                ret = ret if isinstance(ret, int) else -1
+                if ret != 1 and typ in (48, 49) and lfwrite.PAXTON_WRITE_ERROR:
+                    callReadFailed(listener, ret, error=lfwrite.PAXTON_WRITE_ERROR)
+                else:
+                    call_on_finish(ret, listener)
             elif typ in _LF_DUMP_TYPES:
                 import lfwrite
                 file_path = ''

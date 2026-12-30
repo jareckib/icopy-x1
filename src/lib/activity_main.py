@@ -4719,11 +4719,12 @@ class WriteActivity(BaseActivity):
         if 'success' in data:
             self._cancel_fake_progress()
             result = 'write_success' if data.get('success') else 'write_failed'
+            error = data.get('error')
             canvas = self.getCanvas()
             if canvas:
-                canvas.after(0, lambda r=result: self._onWriteComplete(r))
+                canvas.after(0, lambda r=result, e=error: self._onWriteComplete(r, e))
             else:
-                self._onWriteComplete(result)
+                self._onWriteComplete(result, error)
             return
         # Progress message (from check_detect "Checking T55xx keys...")
         if 'progress_message' in data:
@@ -4771,7 +4772,7 @@ class WriteActivity(BaseActivity):
                 else:
                     self._write_progressbar.setProgress(pct)
 
-    def _onWriteComplete(self, result):
+    def _onWriteComplete(self, result, error=None):
         """Handle write completion — show success/fail toast, update buttons.
 
         Ground truth: trace_write_flow_20260402.txt —
@@ -4785,7 +4786,7 @@ class WriteActivity(BaseActivity):
             self._playWriteSuccess()
         else:
             self._state = self.STATE_WRITE_FAILED
-            self._playWriteFail()
+            self._playWriteFail(error)
 
         self.setBtnEnable(True)
         self.setLeftButton(resources.get_str('verify'))  # HANDOVER.md: M1=Verify
@@ -4826,14 +4827,17 @@ class WriteActivity(BaseActivity):
                              mode=Toast.MASK_CENTER, icon='check',
                              duration_ms=0, wrap='auto')
 
-    def _playWriteFail(self):
+    def _playWriteFail(self, error=None):
         """Show "Write failed!" toast.
 
         Ground truth: write_tag_write_failed.png → failure toast with error icon.
         """
         print('[WRITE-TOAST] _playWriteFail called, _write_toast=%s' % (self._write_toast is not None), flush=True)
         if self._write_toast is not None:
-            self._write_toast.show(resources.get_str('write_failed'),
+            message = resources.get_str('write_failed')
+            if error:
+                message = '{}: {}'.format(message, error)
+            self._write_toast.show(message,
                              mode=Toast.MASK_CENTER, icon='error',
                              duration_ms=0, wrap='auto')
             print('[WRITE-TOAST] toast.show() called with: %r' % resources.get_str('write_failed'), flush=True)
@@ -9134,8 +9138,8 @@ class ReadFromHistoryActivity(BaseActivity):
     # → lfwrite.write() → HITAG_WRITE_MAP → write_paxton_blocks(), which
     # bypasses the T55xx check_detect and _inline_verify used by the other
     # LF ID types (Paxton is Hitag2, not T55xx). _write_id() sends the scan
-    # cache dict which carries raw = 32-char block payload read from dump
-    # file line 1.
+    # cache dict which carries raw = 56-char pages 1-7 payload from dump line 1;
+    # write_paxton_blocks() extracts pages 4-7 for the native Paxton command.
     _WRITE_LF_DUMP_TYPES = {'t55xx', 'em4x05'}
 
     def __init__(self, bundle=None):

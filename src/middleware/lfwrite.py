@@ -122,6 +122,19 @@ except ImportError:
 # Constants -- EXACT from QEMU extraction (lfwrite_strings.txt)
 # ---------------------------------------------------------------------------
 TIMEOUT = 10000
+PAXTON_WRITE_ERROR = ''
+
+
+def _paxton_write_error(output, fallback):
+    """Return a short, non-sensitive explanation for a failed Paxton write."""
+    if re.search(r'No Hitag 2 tag found with password', output, re.IGNORECASE):
+        return 'Target rejected the Paxton password'
+    block = re.search(r'Write (?:page|block)\s+(\d+)\s*\(\s*fail\s*\)', output, re.IGNORECASE)
+    if block:
+        return 'Target rejected write to page {}'.format(block.group(1))
+    if re.search(r'(?:Verify|Read.?back)\s*\(\s*fail\s*\)', output, re.IGNORECASE):
+        return 'Read-back verification failed'
+    return fallback
 
 # B0_WRITE_MAP: tag type ID -> Block0 config word for T5577 cloning
 # From binary strings: __pyx_k_00148068, __pyx_k_00088040, etc.
@@ -309,83 +322,101 @@ def write_nedap(raw):
 def write_paxton_blocks(raw):
     """Write a Paxton payload to a Paxton (pax->pax) or a plain HT2 (pax->HT2).
 
-    Accepts a 56-char pages 1-7 payload (current readPaxton) or a legacy
-    32-char blocks 4-7 payload (old Paxton dumps).
+    Accepts the current 56-char pages 1-7 payload from readPaxton().
 
-    Target detection:
-      Paxton response         -> target is a Paxton -> pax->pax:
-          write blocks 4,5,6,7 with the Paxton key BDF5E846. Pages 1-3 are
-          left untouched (the target already carries the Paxton password/
-          config). Works with both 56-char and legacy 32-char payloads.
-      no Paxton response      -> target may be a plain HT2 -> pax->HT2:
-          delegate to write_hitag2_blocks(): it re-checks (rejects a Paxton,
-          requires the HT2 default-key auth) and writes pages 1-7 with page 1
-          LAST. Page 1 of the payload is the source Paxton's RWD password
-          (BDF5E846), so the blank HT2 ends up answering a Paxton reader.
-          Requires the 56-char payload; a legacy 32-char dump lacks pages 1-3
-          and is rejected.
-      nothing that authenticates -> -9 (not Paxton/HT2, or off antenna).
+    First try Iceman's Paxton clone, which authenticates with the Paxton
+    password and verifies pages 4-7. If that fails, a full 56-char payload
+    may still be written to a default-password Hitag2 by write_hitag2_blocks(),
+    which independently checks the target type and password before writing.
 
     Command (pax->pax): lf paxton clone -d <32hex>
 
     Returns 1 on success, -9 on failure (lfwrite convention).
     """
-    if not raw or len(raw) not in (32, 56):
+    global PAXTON_WRITE_ERROR
+    PAXTON_WRITE_ERROR = ''
+    if not raw or not re.fullmatch(r'[0-9A-Fa-f]{56}', raw):
+        PAXTON_WRITE_ERROR = 'Invalid Paxton payload'
         return -9
 
-    # Blocks 4-7 slice (32-char), regardless of payload length.
-    blk47 = raw[24:56] if len(raw) == 56 else raw
+    blk47 = raw[24:56]
+    source_password = raw[:8].upper()
 
-    # Detect the target
-    ret = executor.startPM3Task('lf search', 30000)
-    if ret == -1:
-        return -9
+    # Let the native Paxton operation authenticate and verify the actual
+    # target, rather than inferring the target family from a prior search.
+    ret = executor.startPM3Task(
+        'lf paxton clone -d {} -k {}'.format(blk47.upper(), source_password),
+        30000,
+    )
+    output = executor.getPrintContent()
+    if ret != -1 and re.search(r'(?m)^\s*Done!\s*$', output):
+        return 1
+    native_error = _paxton_write_error(output, 'Paxton clone was not confirmed')
 
+    if re.search(
+            r'(?:Verify\s*\(\s*fail\s*\)|Write\s+(?:page|block)\s+\d+\s*\(\s*fail\s*\))',
+            output, re.IGNORECASE):
+        read_ret = executor.startPM3Task(
+            'lf hitag read --ht2 -k {}'.format(source_password), 30000)
+        actual = (_hitag2_payload_from_content(executor.getPrintContent())
+                  if read_ret != -1 else None)
+        if actual is not None:
+            for page in range(4, 8):
+                start = (page - 1) * 8
+                expected = raw[start:start + 8].upper()
+                if actual[start:start + 8].upper() != expected:
+                    PAXTON_WRITE_ERROR = (
+                        'Paxton read-back differs on page {}'.format(page))
+                    return -9
+            PAXTON_WRITE_ERROR = ''
+            return 1
+
+    # The target may be a default-password Hitag2 rather than an existing
+    # Paxton. The generic writer validates that case before changing memory.
+    ret = write_hitag2_blocks(raw)
+    if ret != 1:
+        fallback_error = PAXTON_WRITE_ERROR or _paxton_write_error(
+            executor.getPrintContent(), 'Target rejected both supported clone paths')
+        if fallback_error == native_error:
+            PAXTON_WRITE_ERROR = native_error
+        else:
+            PAXTON_WRITE_ERROR = '{}; fallback: {}'.format(
+                native_error, fallback_error)
+    else:
+        PAXTON_WRITE_ERROR = ''
+    return ret
+
+
+def _hitag2_payload_from_content(content):
+    """Extract pages 1-7 from an authenticated Iceman Hitag2 read."""
     import lfsearch
-    is_paxton = lfsearch.paxton_type_from_content(executor.getPrintContent()) is not None
-    if not is_paxton:
-        # Current Iceman may only identify the Paxton family after
-        # authenticating with its key.
-        ret = executor.startPM3Task('lf hitag read --ht2 -k BDF5E846', 30000)
-        is_paxton = (ret != -1
-                     and lfsearch.paxton_type_from_content(executor.getPrintContent()) is not None)
 
-    if is_paxton:
-        # Iceman authenticates, writes the four user pages and verifies them
-        # by reading the target back before printing Done!.
-        import re
-        ret = executor.startPM3Task('lf paxton clone -d {}'.format(blk47.upper()), 30000)
-        if ret == -1:
-            return -9
-        return 1 if re.search(r'(?m)^\s*Done!\s*$', executor.getPrintContent()) else -9
-
-    # pax->HT2: plain HT2 target — reconstruct a working Paxton from the full
-    # pages 1-7 (page 1 = BDF5E846). Legacy 32-char dumps can't do this.
-    if len(raw) != 56:
-        return -9
-    return write_hitag2_blocks(raw)
+    payload = ''
+    for page in range(1, 8):
+        match = re.search(lfsearch.REGEX_HITAG2_BLOCK.format(b=page), content)
+        if not match:
+            return None
+        payload += match.group(1).replace(' ', '')
+    return payload
 
 
 def write_hitag2_blocks(raw):
-    """Write a generic Hitag2 tag's pages 1-7 (password mode).
+    """Write a generic Hitag2 tag's pages 1-7 using a factory key.
 
-    Two pre-flight checks, mirroring readHitag2()'s gate:
+    Two pre-flight checks:
 
       Pre-flight 1: lf search — reject if the output identifies a Paxton.
-      Pre-flight 2: lf hitag read --ht2 -k 4D494B52 — the authenticated
-                    default-key read must return data. This is the positive
-                    confirmation that a Hitag2 is present and answers the
-                    default RWD password; anything that is not a default-key
-                    Hitag2 (wrong chip, non-default password, nothing on the
-                    antenna) returns nothing and is rejected here.
+      Pre-flight 2: authenticate with the factory-default Hitag2 password or
+                    crypto key and parse the full memory before writing.
 
-    Command: lf hitag wrbl --ht2 -p <page> -d <8hex> -k 4D494B52
+    The page order and re-authentication after key/config changes mirror
+    Iceman's `lf hitag restore`.
 
     raw is 56 hex chars = pages 1-7 in page order (page 1 first). Pages are
-    written in the order 2,3,4,5,6,7,1 — page 1 (Password RWD) LAST. Each
-    wrbl re-authenticates with the default key, so page 1 must be written last:
-    once it is overwritten the tag no longer answers the default password and
-    any remaining writes would fail, leaving a half-written tag.
+    written in dependency order: user pages 4-7, key material pages 2 and 1,
+    then configuration page 3. Page 3 is authenticated with the updated
+    credential appropriate to the target's original mode. Every write is
+    checked and the final memory is read back.
 
     Page N data lives at raw[(N-1)*8 : N*8]. Page 0 (locked serial) is not in
     the payload and is never written.
@@ -396,7 +427,10 @@ def write_hitag2_blocks(raw):
 
     Returns 1 on success, -9 on failure (lfwrite convention).
     """
-    if not raw or len(raw) != 56:
+    global PAXTON_WRITE_ERROR
+    PAXTON_WRITE_ERROR = ''
+    if not raw or not re.fullmatch(r'[0-9A-Fa-f]{56}', raw):
+        PAXTON_WRITE_ERROR = 'Invalid Hitag2 payload'
         return -9
 
     # Pre-flight 1: lf search — reject if a Paxton is detected. A Paxton fob
@@ -404,29 +438,63 @@ def write_hitag2_blocks(raw):
     # Paxton key/config).
     ret = executor.startPM3Task('lf search', 30000)
     import lfsearch
-    if ret == -1 or lfsearch.paxton_type_from_content(executor.getPrintContent()) is not None:
+    if ret == -1:
+        PAXTON_WRITE_ERROR = 'Could not search for the target tag'
+        return -9
+    if lfsearch.paxton_type_from_content(executor.getPrintContent()) is not None:
+        PAXTON_WRITE_ERROR = 'Target is already identified as Paxton'
         return -9
 
-    # Pre-flight 2: authenticated default-key read must return data — the
-    # positive confirmation that a Hitag2 is present and answers the default
-    # RWD password (4D494B52). Anything that is not a default-key Hitag2
-    # (wrong chip, non-default password, nothing on antenna, or a Paxton whose
-    # BDF5E846 key fails here) returns nothing and is rejected.
-    ret = executor.startPM3Task('lf hitag read --ht2 -k 4D494B52', 30000)
-    if (ret == -1 or executor.isEmptyContent()
-            or lfsearch.paxton_type_from_content(executor.getPrintContent()) is not None):
+    # Accept either factory-default password mode or factory-default crypto
+    # mode. Parsing the full block table distinguishes a real authenticated
+    # read from PM3's textual authentication-failure response.
+    credential = None
+    for candidate in ('4D494B52', '4F4E4D494B52'):
+        ret = executor.startPM3Task(
+            'lf hitag read --ht2 -k {}'.format(candidate), 30000)
+        content = executor.getPrintContent()
+        if (ret != -1
+                and lfsearch.paxton_type_from_content(content) is None
+                and _hitag2_payload_from_content(content) is not None):
+            credential = candidate
+            break
+    if credential is None:
+        PAXTON_WRITE_ERROR = 'Target did not authenticate with a supported factory key'
         return -9
 
     import time as _time
-    # Write page 1 (Password RWD) LAST so every wrbl authenticates with the
-    # default key up to the final write.
-    for page in (2, 3, 4, 5, 6, 7, 1):
+    new_password = raw[:8].upper()
+    new_crypto_key = raw[12:16].upper() + new_password
+    new_config = int(raw[16:18], 16)
+    new_credential = (new_password if len(credential) == 8
+                      else new_crypto_key)
+    for page in (4, 5, 6, 7, 2, 1, 3):
         block_data = raw[(page - 1) * 8:page * 8].upper()
-        cmd = 'lf hitag wrbl --ht2 -p {} -d {} -k 4D494B52'.format(page, block_data)
+        key = new_credential if page == 3 else credential
+        cmd = 'lf hitag wrbl --ht2 -p {} -d {} -k {}'.format(page, block_data, key)
         ret = executor.startPM3Task(cmd, 30000)
-        if ret == -1:
+        if ret == -1 or not executor.hasKeyword(r'Write \( ok \)'):
+            PAXTON_WRITE_ERROR = 'Hitag2 write to page {} was not confirmed'.format(page)
             return -9
         _time.sleep(0.5)
+
+    ret = executor.startPM3Task(
+        'lf hitag read --ht2 -k {}'.format(
+            new_crypto_key if new_config & 0x08 else new_password), 30000)
+    if ret == -1:
+        PAXTON_WRITE_ERROR = 'Hitag2 read-back failed after writing'
+        return -9
+
+    actual = _hitag2_payload_from_content(executor.getPrintContent())
+    if actual is None:
+        PAXTON_WRITE_ERROR = 'Hitag2 read-back did not contain all pages'
+        return -9
+    if actual.upper() != raw.upper():
+        for page in range(1, 8):
+            start = (page - 1) * 8
+            if actual[start:start + 8].upper() != raw[start:start + 8].upper():
+                PAXTON_WRITE_ERROR = 'Hitag2 read-back mismatch on page {}'.format(page)
+                return -9
 
     return 1
 
