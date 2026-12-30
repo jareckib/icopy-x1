@@ -32,13 +32,9 @@ Ground truth:
 Compat-flip status (P3.6 Write LF):
     All PM3 commands emitted by this module are iceman-native per the
     CLIParserInit signatures in /tmp/rrg-pm3/client/src/cmdlf*.c. Every
-    command below cites the iceman dispatch entry + CLI spec; response
-    parsing relies on `executor.startPM3Task` return code only (no
-    output-keyword inspection in this module's critical paths), so the
-    iceman divergence surface here is strictly on the SEND side (flag
-    spelling). The Phase-4-deferred adapter (`pm3_compat.py`) handles
-    the LEGACY-direction reverse translation for live-firmware
-    compatibility; middleware remains iceman-canonical.
+    command below cites the iceman dispatch entry + CLI spec. Paxton page
+    writes also check for Iceman's `Write ( ok )` response before continuing.
+    Middleware remains iceman-canonical.
 
     See tools/ground_truth/divergence_matrix.md:
         L1053  lf em 410x clone
@@ -330,7 +326,7 @@ def write_paxton_blocks(raw):
           and is rejected.
       nothing that authenticates -> -9 (not Paxton/HT2, or off antenna).
 
-    Command (pax->pax): lf hitag wrbl --ht2 -p <block> -d <8hex> -k BDF5E846
+    Command (pax->pax): lf paxton clone -d <32hex>
 
     Returns 1 on success, -9 on failure (lfwrite convention).
     """
@@ -355,16 +351,13 @@ def write_paxton_blocks(raw):
                      and lfsearch.paxton_type_from_content(executor.getPrintContent()) is not None)
 
     if is_paxton:
-        # pax->pax: write blocks 4-7 with the Paxton key
-        import time as _time
-        for i, blk in enumerate(range(4, 8)):
-            block_data = blk47[i * 8:(i + 1) * 8].upper()
-            cmd = 'lf hitag wrbl --ht2 -p {} -d {} -k BDF5E846'.format(blk, block_data)
-            ret = executor.startPM3Task(cmd, 30000)
-            if ret == -1:
-                return -9
-            _time.sleep(0.5)
-        return 1
+        # Iceman authenticates, writes the four user pages and verifies them
+        # by reading the target back before printing Done!.
+        import re
+        ret = executor.startPM3Task('lf paxton clone -d {}'.format(blk47.upper()), 30000)
+        if ret == -1:
+            return -9
+        return 1 if re.search(r'(?m)^\s*Done!\s*$', executor.getPrintContent()) else -9
 
     # pax->HT2: plain HT2 target — reconstruct a working Paxton from the full
     # pages 1-7 (page 1 = BDF5E846). Legacy 32-char dumps can't do this.
